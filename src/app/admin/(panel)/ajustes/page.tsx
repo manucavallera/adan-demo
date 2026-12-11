@@ -7,6 +7,7 @@ import { CheckCircle } from "@phosphor-icons/react/dist/ssr";
 import { Field, Notice, PageTitle, btnPrimary, input } from "@/components/admin/ui";
 import { ZonesEditor } from "@/components/admin/zones-editor";
 import { parseZones } from "@/lib/config";
+import { correoConfigured } from "@/lib/correo-argentino";
 import { deleteImage, saveImage } from "@/lib/uploads";
 
 const TEXT = ["whatsapp", "address", "city", "hours", "installments", "transferAlias", "transferCbu", "transferHolder", "legalName", "cuit", "email"] as const;
@@ -15,9 +16,12 @@ const NUM = ["shippingCost", "freeShippingFrom", "transferDiscount"] as const;
 async function save(formData: FormData) {
   "use server";
   await requireAdmin();
-  const data: Record<string, string | number | object> = {};
+  const data: Record<string, string | number | boolean | object> = {};
   for (const k of TEXT) data[k] = String(formData.get(k) ?? "").trim().slice(0, 200);
   for (const k of NUM) data[k] = Math.max(0, Math.round(Number(formData.get(k)) || 0));
+  data.correoArgentinoEnabled = formData.get("correoArgentinoEnabled") === "1";
+  const rawOriginZip = String(formData.get("originZip") ?? "").replace(/\D/g, "").slice(0, 4);
+  data.originZip = /^\d{4}$/.test(rawOriginZip) ? rawOriginZip : "3117";
   data.whatsapp = String(data.whatsapp).replace(/\D/g, "");
   data.ignoredNumbers = String(formData.get("ignoredNumbers") ?? "")
     .split("\n")
@@ -51,8 +55,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const { ok } = await searchParams;
   const s = (await prisma.settings.findUnique({ where: { id: 1 } })) ?? {
     whatsapp: "", address: "", city: "", hours: "", installments: "", shippingCost: 0, freeShippingFrom: 0, shippingZones: [],
+    correoArgentinoEnabled: false, originZip: "3117",
     transferDiscount: 0, transferAlias: "", transferCbu: "", transferHolder: "", transferQr: "", legalName: "", cuit: "", email: "", ignoredNumbers: "",
   };
+  const hasCorreoCreds = correoConfigured();
 
   return (
     <>
@@ -77,7 +83,35 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
 
         <fieldset className="grid gap-5 sm:grid-cols-2">
           <legend className="mb-4 text-lg font-semibold">Envíos</legend>
-          <Field label="Costo de envío" htmlFor="shippingCost" hint="En pesos. Se usa solo si no cargás zonas.">
+          <div className="border border-line bg-surface p-4 sm:col-span-2">
+            <label className="flex cursor-pointer items-start gap-3">
+              <input
+                type="checkbox"
+                name="correoArgentinoEnabled"
+                value="1"
+                defaultChecked={s.correoArgentinoEnabled}
+                className="mt-1 size-4 accent-[var(--accent)]"
+              />
+              <span>
+                <span className="block font-semibold">Cotización automática con Correo Argentino (MiCorreo)</span>
+                <span className="block text-sm text-muted">
+                  Calcula envío a domicilio y a sucursal según el código postal del comprador. Si la API falla o no hay credenciales, usa automáticamente la tarifa fija o zonas de abajo.
+                </span>
+                <span className="mt-1 block text-xs text-muted">
+                  Estado de credenciales en servidor:{" "}
+                  <strong className={hasCorreoCreds ? "text-ok" : "text-warn"}>
+                    {hasCorreoCreds ? "Configuradas" : "Faltan variables CORREO_ARGENTINO_*"}
+                  </strong>
+                </span>
+              </span>
+            </label>
+            <div className="mt-4 max-w-xs">
+              <Field label="Código postal de origen" htmlFor="originZip" hint="4 dígitos del despacho. Por defecto: 3117 (Entre Ríos).">
+                <input id="originZip" name="originZip" inputMode="numeric" maxLength={4} defaultValue={s.originZip || "3117"} className={input} />
+              </Field>
+            </div>
+          </div>
+          <Field label="Costo de envío" htmlFor="shippingCost" hint="En pesos. Se usa solo si no cargás zonas (o como respaldo).">
             <input id="shippingCost" name="shippingCost" type="number" min={0} defaultValue={s.shippingCost} className={input} />
           </Field>
           <Field label="Envío gratis desde" htmlFor="freeShippingFrom" hint="En pesos. 0 = no hay envío gratis. Vale para todas las zonas con precio.">

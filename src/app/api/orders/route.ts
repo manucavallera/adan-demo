@@ -36,6 +36,12 @@ export async function POST(req: Request) {
     city: str(body.city, 80),
     zip: str(body.zip, 8),
     zone: delivery === "envio" ? str(body.zone, 60) : "",
+    shippingService:
+      delivery === "envio" && (body.shippingService === "domicilio" || body.shippingService === "sucursal")
+        ? body.shippingService
+        : "",
+    agencyCode: delivery === "envio" ? str(body.agencyCode, 40) : "",
+    agencyName: delivery === "envio" ? str(body.agencyName, 120) : "",
     payment: payment ?? "transferencia",
     items: Array.isArray(body.items)
       ? body.items.slice(0, 30).map((it: Record<string, unknown>) => ({
@@ -50,7 +56,12 @@ export async function POST(req: Request) {
   if (input.name.length < 3) return json({ error: "Falta tu nombre y apellido." }, 400);
   if (!phone) return json({ error: "Revisá tu número de WhatsApp (con característica, sin 0 ni 15)." }, 400);
   if (!payment || (payment === "efectivo" && delivery !== "retiro")) return json({ error: "Elegí una forma de pago válida." }, 400);
-  if (delivery === "envio" && (!input.address || !input.city || !/^\d{4}$/.test(input.zip)))
+  if (
+    delivery === "envio" &&
+    (!input.city ||
+      !/^\d{4}$/.test(input.zip) ||
+      (input.shippingService !== "sucursal" && !input.address))
+  )
     return json({ error: "Completá la dirección de envío." }, 400);
   if (input.items.length === 0 || input.items.some((it) => !it.id || !it.size || !(it.qty >= 1 && it.qty <= 20)))
     return json({ error: "El carrito está vacío o tiene datos inválidos." }, 400);

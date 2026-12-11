@@ -27,6 +27,11 @@ model Product {
   isNew       Boolean   @default(false)
   active      Boolean   @default(true) // false = pausada: no se ve en la web ni la ofrece el bot
   sort        Int       @default(0)
+  // Peso y dimensiones opcionales para cotización con Correo Argentino. Vacío = estimación automática.
+  weightGrams Int?
+  heightCm    Int?
+  widthCm     Int?
+  lengthCm    Int?
   variants    Variant[]
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
@@ -63,9 +68,16 @@ model Order {
   address      String      @default("")
   city         String      @default("")
   zip          String      @default("")
-  shippingZone String      @default("") // zona elegida, vacío si no hay zonas
-  shippingTbd  Boolean     @default(false) // envío "a coordinar": no está sumado al total
-  payment      String // mercadopago, transferencia o efectivo
+  shippingZone       String      @default("") // zona elegida, vacío si no hay zonas
+  shippingTbd        Boolean     @default(false) // envío "a coordinar": no está sumado al total
+  shippingProvider   String      @default("") // "" o "correo_argentino"
+  shippingService    String      @default("") // "domicilio" | "sucursal" | ""
+  shippingAgencyCode String      @default("")
+  shippingAgencyName String      @default("")
+  trackingNumber     String      @default("")
+  correoExternalId   String      @default("")
+  correoImportError  String      @default("")
+  payment            String // mercadopago, transferencia o efectivo
   notes        String      @default("")
   subtotal     Int
   shipping     Int
@@ -102,8 +114,10 @@ model Settings {
   shippingCost     Int    @default(0)
   freeShippingFrom Int    @default(0) // 0 = sin envío gratis
   // Zonas de envío: [{ name, price }]. price null = "a coordinar". Vacío = un solo costo (shippingCost).
-  shippingZones    Json   @default("[]")
-  transferDiscount Int    @default(0) // porcentaje
+  shippingZones          Json    @default("[]")
+  correoArgentinoEnabled Boolean @default(false) // cotización automática con MiCorreo
+  originZip              String  @default("3117") // código postal de origen para MiCorreo
+  transferDiscount       Int     @default(0) // porcentaje
   transferAlias    String @default("")
   transferCbu      String @default("")
   transferHolder   String @default("")

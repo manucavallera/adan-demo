@@ -35,6 +35,10 @@ export function toProduct(p: Row): Product {
     sizes: [...new Set(p.variants.map((v) => v.size))],
     stock: Object.fromEntries(p.variants.map((v) => [stockKey(v.color, v.size), v.stock])),
     isNew: p.isNew,
+    weightGrams: p.weightGrams ?? undefined,
+    heightCm: p.heightCm ?? undefined,
+    widthCm: p.widthCm ?? undefined,
+    lengthCm: p.lengthCm ?? undefined,
   };
 }
 
@@ -47,6 +51,8 @@ const DEFAULT_SETTINGS: Settings = {
   shippingCost: 0,
   freeShippingFrom: 0,
   shippingZones: [],
+  correoArgentinoEnabled: false,
+  originZip: "3117",
   transferDiscount: 0,
   transferAlias: "",
   transferCbu: "",
@@ -69,7 +75,18 @@ export const getShop = unstable_cache(
       const { id, ignoredNumbers, shippingZones, ...rest } = s; // la lista de ignorados no va a la web
       settings = { ...rest, shippingZones: parseZones(shippingZones) };
     }
-    return { products: rows.map(toProduct), settings: { ...settings, mpOn: Boolean(process.env.MP_ACCESS_TOKEN) } };
+    return {
+      products: rows.map(toProduct),
+      settings: {
+        ...settings,
+        mpOn: Boolean(process.env.MP_ACCESS_TOKEN),
+        correoOn: Boolean(
+          process.env.CORREO_ARGENTINO_USER &&
+            process.env.CORREO_ARGENTINO_PASSWORD &&
+            process.env.CORREO_ARGENTINO_CUSTOMER_ID,
+        ),
+      },
+    };
   },
   ["shop"],
   { tags: [TAG] },

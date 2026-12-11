@@ -42,6 +42,10 @@ export type Product = {
   sizes: Size[]; // talles en el orden en que se muestran (sin repetir)
   stock: Record<string, number>; // clave: stockKey(color, talle)
   isNew?: boolean;
+  weightGrams?: number;
+  heightCm?: number;
+  widthCm?: number;
+  lengthCm?: number;
 };
 
 // Todas las categorías que el dueño puede elegir en el panel. La web muestra solo las que tienen

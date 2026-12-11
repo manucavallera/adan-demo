@@ -3,6 +3,7 @@
 import "server-only";
 import type { OrderStatus } from "@prisma/client";
 import { formatPrice, shippingFor, store } from "./config";
+import { correoConfigured, importOrderToMiCorreo, quoteShipping } from "./correo-argentino";
 import { prisma } from "./db";
 import { notifyOwner } from "./wa";
 import { getShop, revalidateShop } from "./shop";
@@ -16,6 +17,9 @@ export type NewOrder = {
   city: string;
   zip: string;
   zone: string; // zona de envío elegida (vacío si no hay zonas o retira)
+  shippingService?: "domicilio" | "sucursal" | "";
+  agencyCode?: string;
+  agencyName?: string;
   payment: "mercadopago" | "transferencia" | "efectivo";
   items: { id: string; color: string; size: string; qty: number }[];
 };
@@ -53,13 +57,52 @@ export async function createOrder(input: NewOrder) {
   });
 
   const subtotal = items.reduce((s, it) => s + it.price * it.qty, 0);
-  // Con zonas cargadas, la zona tiene que existir. "A coordinar" deja el envío afuera del total.
   const zones = settings.shippingZones;
-  const zone = input.delivery === "envio" && zones.length ? zones.find((z) => z.name === input.zone) : undefined;
-  if (input.delivery === "envio" && zones.length && !zone) throw new OrderError("Elegí la zona de envío.");
-  const cost = input.delivery === "retiro" ? 0 : shippingFor(subtotal, settings, zone?.name);
-  const shippingTbd = cost === null;
-  const shipping = cost ?? 0;
+  let shipping = 0;
+  let shippingTbd = false;
+  let shippingZone = "";
+  let shippingProvider = "";
+  let shippingService = "";
+  let shippingAgencyCode = "";
+  let shippingAgencyName = "";
+
+  if (input.delivery === "envio") {
+    const requestedService = input.shippingService === "domicilio" || input.shippingService === "sucursal" ? input.shippingService : "";
+    let usedMiCorreo = false;
+
+    if (settings.correoArgentinoEnabled && correoConfigured() && requestedService) {
+      const quote = await quoteShipping({
+        destinationZip: input.zip,
+        subtotal,
+        items: items.map((it) => ({ productId: it.productId, qty: it.qty })),
+        settings,
+        products,
+        zone: input.zone,
+      });
+      const opt = quote.source === "correo_argentino" ? quote.options.find((o) => o.service === requestedService) : undefined;
+      if (opt) {
+        if (opt.service === "sucursal" && !input.agencyCode?.trim()) {
+          throw new OrderError("Elegí la sucursal de Correo Argentino.");
+        }
+        shipping = opt.price;
+        shippingProvider = "correo_argentino";
+        shippingService = opt.service;
+        shippingAgencyCode = opt.service === "sucursal" ? (input.agencyCode?.trim() ?? "") : "";
+        shippingAgencyName = opt.service === "sucursal" ? (input.agencyName?.trim() ?? "") : "";
+        usedMiCorreo = true;
+      }
+    }
+
+    if (!usedMiCorreo) {
+      // Con zonas cargadas, la zona tiene que existir. "A coordinar" deja el envío afuera del total.
+      const zone = zones.length ? zones.find((z) => z.name === input.zone) : undefined;
+      if (zones.length && !zone) throw new OrderError("Elegí la zona de envío.");
+      const cost = shippingFor(subtotal, settings, zone?.name);
+      shippingTbd = cost === null;
+      shipping = cost ?? 0;
+      shippingZone = zone?.name ?? "";
+    }
+  }
   const discount =
     input.payment === "transferencia" && settings.transferDiscount > 0
       ? Math.round((subtotal * settings.transferDiscount) / 100)
@@ -83,8 +126,12 @@ export async function createOrder(input: NewOrder) {
         address: input.delivery === "envio" ? input.address : "",
         city: input.delivery === "envio" ? input.city : "",
         zip: input.delivery === "envio" ? input.zip : "",
-        shippingZone: zone?.name ?? "",
+        shippingZone,
         shippingTbd,
+        shippingProvider,
+        shippingService,
+        shippingAgencyCode,
+        shippingAgencyName,
         payment: input.payment,
         subtotal,
         shipping,
@@ -143,6 +190,13 @@ async function notifyNewOrder(order: NonNullable<FullOrder>) {
     `${order.name} · wa.me/${order.phone}`,
     ...order.items.map((it) => `- ${it.qty} x ${it.name} ${itemLabel(it)}`),
     order.delivery === "envio" ? `Envío a ${order.address}, ${order.city} (${order.zip})` : "Retira en el local",
+    ...(order.shippingProvider === "correo_argentino"
+      ? [
+          order.shippingService === "sucursal"
+            ? `Correo Argentino · Sucursal: ${order.shippingAgencyName || order.shippingAgencyCode}`
+            : "Correo Argentino · A domicilio",
+        ]
+      : []),
     ...(order.shippingZone ? [`Zona: ${order.shippingZone}${order.shippingTbd ? " (envío a coordinar, no está en el total)" : ""}`] : []),
     `Pago: ${PAYMENT_LABEL[order.payment] ?? order.payment}`,
     `Total: ${formatPrice(order.total)}`,
@@ -171,8 +225,15 @@ export async function confirmMpPayment(orderId: number, paymentId: string, amoun
   });
   if (!problem && order.status === "PENDIENTE") await setOrderStatus(orderId, "PAGADO");
 
+  let trackingNote = "";
+  if (!problem && order.delivery === "envio" && order.shippingProvider === "correo_argentino" && !order.trackingNumber) {
+    const res = await importOrderToMiCorreo(orderId).catch(() => ({ ok: false as const, trackingNumber: undefined, error: "Error inesperado" }));
+    if (res.ok && res.trackingNumber) trackingNote = ` Envío importado en MiCorreo (seguimiento: ${res.trackingNumber}).`;
+    else if (res.error) trackingNote = ` No se pudo importar en MiCorreo (${res.error}); podés reintentarlo desde el panel.`;
+  }
+
   const text = problem
     ? `Ojo con el pedido ${orderCode(orderId)}: ${problem}.`
-    : `Pago aprobado en Mercado Pago: pedido ${orderCode(orderId)} de ${order.name} por ${formatPrice(amount)}. Ya está marcado como pagado.`;
+    : `Pago aprobado en Mercado Pago: pedido ${orderCode(orderId)} de ${order.name} por ${formatPrice(amount)}. Ya está marcado como pagado.${trackingNote}`;
   await notifyOwner(text);
 }

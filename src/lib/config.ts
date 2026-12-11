@@ -17,6 +17,9 @@ export type Settings = {
   shippingCost: number;
   freeShippingFrom: number; // 0 = sin envío gratis
   shippingZones: ShippingZone[]; // vacío = un solo costo para todos (shippingCost)
+  correoArgentinoEnabled: boolean;
+  originZip: string;
+  correoOn?: boolean; // credenciales de MiCorreo cargadas (lo agrega getShop)
   transferDiscount: number; // porcentaje
   transferAlias: string;
   transferCbu: string;
@@ -27,6 +30,8 @@ export type Settings = {
   cuit: string;
   email: string;
 };
+
+export const DEFAULT_ORIGIN_ZIP = "3117";
 
 export function waLink(phone: string, message: string) {
   return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;

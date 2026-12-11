@@ -43,6 +43,10 @@ export default async function ProductEditPage({ params }: { params: Promise<{ id
                 colors: parseColors(product.colors),
                 sizes: [...new Set(product.variants.map((v) => v.size))],
                 stock: Object.fromEntries(product.variants.map((v) => [stockKey(v.color, v.size), v.stock])),
+                weightGrams: product.weightGrams,
+                heightCm: product.heightCm,
+                widthCm: product.widthCm,
+                lengthCm: product.lengthCm,
               }
             : null
         }
