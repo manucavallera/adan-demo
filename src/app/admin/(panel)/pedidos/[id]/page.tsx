@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { formatPrice, store, waLink } from "@/lib/config";
+import { correoConfigured } from "@/lib/correo-argentino";
 import { getOrder, orderCode, PAYMENT_LABEL } from "@/lib/orders";
 import { StatusBadge, dateAR } from "@/components/admin/ui";
 import { OrderControls } from "@/components/admin/order-controls";
@@ -38,7 +39,23 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           </div>
           <div className="border border-line bg-surface p-5">
             <h2 className="mb-3 font-semibold">Entrega y pago</h2>
-            <p>{order.delivery === "envio" ? `Envío a ${order.address}, ${order.city} (CP ${order.zip})` : "Retira en el local"}</p>
+            <p>
+              {order.delivery === "envio"
+                ? order.shippingService === "sucursal"
+                  ? `Retiro en sucursal Correo Argentino (${order.city}, CP ${order.zip})`
+                  : `Envío a ${order.address}, ${order.city} (CP ${order.zip})`
+                : "Retira en el local"}
+            </p>
+            {order.shippingProvider === "correo_argentino" && (
+              <p className="text-muted">
+                Correo Argentino · {order.shippingService === "sucursal" ? `Sucursal ${order.shippingAgencyName || order.shippingAgencyCode}` : "A domicilio"}
+              </p>
+            )}
+            {order.trackingNumber && (
+              <p className="text-muted">
+                Seguimiento MiCorreo: <strong className="font-mono text-ink">{order.trackingNumber}</strong>
+              </p>
+            )}
             {order.shippingZone && <p className="text-muted">Zona: {order.shippingZone}{order.shippingTbd && " · envío a coordinar"}</p>}
             <p className="text-muted">Pago: {PAYMENT_LABEL[order.payment] ?? order.payment}</p>
             {order.mpPaymentId && <p className="text-muted">Pago de Mercado Pago n.º {order.mpPaymentId}</p>}
@@ -68,7 +85,15 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
               <div className="flex justify-between pt-1 text-base font-semibold"><dt>Total</dt><dd className="tabular-nums">{formatPrice(order.total)}</dd></div>
             </dl>
           </div>
-          <OrderControls id={order.id} status={order.status} notes={order.notes} />
+          <OrderControls
+            id={order.id}
+            status={order.status}
+            notes={order.notes}
+            delivery={order.delivery}
+            trackingNumber={order.trackingNumber}
+            correoImportError={order.correoImportError}
+            correoAvailable={correoConfigured()}
+          />
         </section>
       </div>
     </>

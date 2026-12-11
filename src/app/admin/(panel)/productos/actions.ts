@@ -23,6 +23,10 @@ export type ProductInput = {
   colors: ProductColor[]; // vacío = un solo color
   sizes: string[];
   stock: Record<string, number>; // clave: stockKey(color, talle)
+  weightGrams?: number | null;
+  heightCm?: number | null;
+  widthCm?: number | null;
+  lengthCm?: number | null;
 };
 
 function slugify(s: string) {
@@ -77,6 +81,11 @@ export async function saveProduct(input: ProductInput): Promise<{ error?: string
   // Con varios colores, las fotos de la prenda son las de cada color, en orden (la primera es la de portada).
   const images = colors.length ? [...new Set(colors.flatMap((c) => c.images))].slice(0, 40) : input.images.slice(0, 8);
 
+  const optDim = (v: number | null | undefined, max: number) => {
+    const n = Math.round(Number(v));
+    return Number.isFinite(n) && n > 0 ? Math.min(max, n) : null;
+  };
+
   const data = {
     name,
     category: input.category,
@@ -88,6 +97,10 @@ export async function saveProduct(input: ProductInput): Promise<{ error?: string
     images,
     isNew: input.isNew,
     active: input.active,
+    weightGrams: optDim(input.weightGrams, 25000),
+    heightCm: optDim(input.heightCm, 150),
+    widthCm: optDim(input.widthCm, 150),
+    lengthCm: optDim(input.lengthCm, 150),
   };
 
   if (input.isNewProduct) {

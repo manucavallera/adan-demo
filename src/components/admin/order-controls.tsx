@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { changeStatus, saveNotes } from "@/app/admin/(panel)/pedidos/actions";
+import { changeStatus, generateCorreoOrder, saveNotes } from "@/app/admin/(panel)/pedidos/actions";
 import { STATUS_LABEL, btnGhost, input } from "./ui";
 
 const NEXT: Record<string, string[]> = {
@@ -20,11 +20,28 @@ const ACTION_LABEL: Record<string, string> = {
   PENDIENTE: "Reabrir pedido",
 };
 
-export function OrderControls({ id, status, notes }: { id: number; status: string; notes: string }) {
+export function OrderControls({
+  id,
+  status,
+  notes,
+  delivery,
+  trackingNumber,
+  correoImportError,
+  correoAvailable,
+}: {
+  id: number;
+  status: string;
+  notes: string;
+  delivery: string;
+  trackingNumber: string;
+  correoImportError: string;
+  correoAvailable: boolean;
+}) {
   const [pending, start] = useTransition();
   const [error, setError] = useState("");
   const [text, setText] = useState(notes);
   const [saved, setSaved] = useState(false);
+  const [correoMsg, setCorreoMsg] = useState("");
 
   function go(next: string) {
     if (next === "CANCELADO" && !confirm("¿Cancelar el pedido? El stock vuelve a quedar disponible.")) return;
@@ -49,6 +66,35 @@ export function OrderControls({ id, status, notes }: { id: number; status: strin
         </div>
         {error && <p role="alert" className="mt-3 text-sm font-medium text-danger">{error}</p>}
       </div>
+      {delivery === "envio" && correoAvailable && status !== "CANCELADO" && (
+        <div className="border-t border-line pt-4">
+          <h3 className="mb-1 font-semibold">Correo Argentino (MiCorreo)</h3>
+          {trackingNumber ? (
+            <p className="text-sm text-ok">Orden importada. Seguimiento: <strong className="font-mono">{trackingNumber}</strong></p>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => {
+                  setError("");
+                  setCorreoMsg("");
+                  start(async () => {
+                    const res = await generateCorreoOrder(id);
+                    if (res.error) setError(res.error);
+                    else if (res.trackingNumber) setCorreoMsg(`Envío generado: ${res.trackingNumber}`);
+                  });
+                }}
+                className={btnGhost}
+              >
+                {correoImportError ? "Reintentar envío en MiCorreo" : "Generar envío en MiCorreo"}
+              </button>
+              {correoImportError && <p className="mt-2 text-xs text-danger">Último error: {correoImportError}</p>}
+              {correoMsg && <p className="mt-2 text-xs text-ok">{correoMsg}</p>}
+            </>
+          )}
+        </div>
+      )}
       <div>
         <label htmlFor="notes" className="mb-1 block font-semibold">Notas internas</label>
         <textarea

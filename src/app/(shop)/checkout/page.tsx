@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CircleNotch, Lock, WhatsappLogo } from "@phosphor-icons/react";
 import { useShop } from "@/components/shop";
@@ -13,7 +13,34 @@ import { WaLink } from "@/components/wa-link";
 
 type Delivery = "envio" | "retiro";
 type Payment = "mercadopago" | "transferencia" | "efectivo";
-type Errors = Partial<Record<"name" | "phone" | "zone" | "address" | "city" | "zip", string>>;
+type ShippingService = "domicilio" | "sucursal";
+type Errors = Partial<Record<"name" | "phone" | "zone" | "shippingService" | "agency" | "address" | "city" | "zip", string>>;
+
+type QuoteOption = {
+  service: ShippingService;
+  deliveredType: "D" | "S";
+  productType: string;
+  label: string;
+  price: number;
+  deliveryTimeMin?: string;
+  deliveryTimeMax?: string;
+};
+
+type QuoteResponse = {
+  source: "correo_argentino" | "fallback";
+  options: QuoteOption[];
+  fallbackPrice: number | null;
+  fallbackTbd: boolean;
+  error?: string;
+};
+
+type Agency = {
+  code: string;
+  name: string;
+  address: string;
+  city: string;
+  zip: string;
+};
 
 const input =
   "h-12 w-full border border-line bg-surface px-4 text-base text-ink outline-none transition-colors placeholder:text-muted focus:border-ink focus-visible:ring-2 focus-visible:ring-accent";
@@ -29,13 +56,99 @@ export default function CheckoutPage() {
   const [errors, setErrors] = useState<Errors>({});
   const [paying, setPaying] = useState(false);
   const [zone, setZone] = useState("");
+  const [quote, setQuote] = useState<QuoteResponse | null>(null);
+  const [quoting, setQuoting] = useState(false);
+  const [shippingService, setShippingService] = useState<ShippingService | "">("");
+  const [agencies, setAgencies] = useState<Agency[]>([]);
+  const [loadingAgencies, setLoadingAgencies] = useState(false);
+  const [agencyCode, setAgencyCode] = useState("");
+
+  const correoLive = Boolean(settings.correoArgentinoEnabled && settings.correoOn);
+  const itemsPayloadKey = lines.map((l) => `${l.id}:${l.qty}`).join(",");
+
+  useEffect(() => {
+    if (!correoLive || delivery !== "envio" || !/^\d{4}$/.test(form.zip) || lines.length === 0) {
+      setQuote(null);
+      setQuoting(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(async () => {
+      setQuoting(true);
+      try {
+        const res = await fetch("/api/shipping/quote", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            zip: form.zip,
+            zone,
+            items: lines.map((l) => ({ id: l.id, qty: l.qty })),
+          }),
+        });
+        if (!res.ok) throw new Error("quote");
+        const data = (await res.json()) as QuoteResponse;
+        setQuote(data);
+        if (data.source === "correo_argentino" && data.options.length > 0) {
+          setShippingService((prev) =>
+            prev && data.options.some((o) => o.service === prev) ? prev : data.options[0].service,
+          );
+        } else {
+          setShippingService("");
+        }
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") {
+          setQuote(null);
+          setShippingService("");
+        }
+      } finally {
+        if (!ctrl.signal.aborted) setQuoting(false);
+      }
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [correoLive, delivery, form.zip, zone, itemsPayloadKey]);
+
+  useEffect(() => {
+    if (!correoLive || delivery !== "envio" || shippingService !== "sucursal" || !/^\d{4}$/.test(form.zip)) {
+      setAgencies([]);
+      setAgencyCode("");
+      return;
+    }
+    const ctrl = new AbortController();
+    setLoadingAgencies(true);
+    fetch(`/api/shipping/agencies?zip=${encodeURIComponent(form.zip)}`, { signal: ctrl.signal })
+      .then((r) => r.json())
+      .then((data: { agencies?: Agency[] }) => {
+        const list = Array.isArray(data.agencies) ? data.agencies : [];
+        setAgencies(list);
+        setAgencyCode((prev) => (prev && list.some((a) => a.code === prev) ? prev : list[0]?.code ?? ""));
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) {
+          setAgencies([]);
+          setAgencyCode("");
+        }
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoadingAgencies(false);
+      });
+    return () => ctrl.abort();
+  }, [correoLive, delivery, shippingService, form.zip]);
 
   // Con zonas cargadas en Ajustes, el cliente elige la suya. "A coordinar" no suma al total.
   const zones = settings.shippingZones;
   const hasZones = zones.length > 0;
-  const cost = delivery === "retiro" ? 0 : shippingFor(subtotal, settings, zone);
-  const shipping = cost ?? 0;
-  const tbd = delivery === "envio" && hasZones && zone !== "" && cost === null;
+  const usingMiCorreo = delivery === "envio" && quote?.source === "correo_argentino" && quote.options.length > 0;
+  const selectedMiCorreoOption = usingMiCorreo ? quote.options.find((o) => o.service === shippingService) : undefined;
+  const selectedAgency = agencies.find((a) => a.code === agencyCode);
+
+  const fallbackCost = delivery === "retiro" ? 0 : shippingFor(subtotal, settings, zone);
+  const shipping = delivery === "retiro" ? 0 : selectedMiCorreoOption ? selectedMiCorreoOption.price : (fallbackCost ?? 0);
+  const tbd = delivery === "envio" && !usingMiCorreo && hasZones && zone !== "" && fallbackCost === null;
   const discount =
     payment === "transferencia" && settings.transferDiscount > 0
       ? Math.round((subtotal * settings.transferDiscount) / 100)
@@ -52,10 +165,19 @@ export default function CheckoutPage() {
     if (form.name.trim().length < 3) e.name = "Escribí tu nombre y apellido.";
     if (form.phone.replace(/\D/g, "").length < 8) e.phone = "Revisá el número, te avisamos por acá.";
     if (delivery === "envio") {
-      if (hasZones && !zone) e.zone = "Elegí tu zona.";
-      if (!form.address.trim()) e.address = "Falta la dirección.";
-      if (!form.city.trim()) e.city = "Falta la ciudad.";
       if (!/^\d{4}$/.test(form.zip)) e.zip = "Son 4 números.";
+      if (!form.city.trim()) e.city = "Falta la ciudad.";
+      if (usingMiCorreo) {
+        if (!selectedMiCorreoOption) e.shippingService = "Elegí cómo querés recibir el envío.";
+        if (shippingService === "sucursal") {
+          if (!agencyCode) e.agency = "Elegí una sucursal de Correo Argentino.";
+        } else if (!form.address.trim()) {
+          e.address = "Falta la dirección.";
+        }
+      } else {
+        if (hasZones && !zone) e.zone = "Elegí tu zona.";
+        if (!form.address.trim()) e.address = "Falta la dirección.";
+      }
     }
     setErrors(e);
     // Lleva el foco al primer campo con error para que no tenga que buscarlo.
@@ -77,7 +199,10 @@ export default function CheckoutPage() {
         body: JSON.stringify({
           ...form,
           delivery,
-          zone: delivery === "envio" ? zone : "",
+          zone: delivery === "envio" && !usingMiCorreo ? zone : "",
+          shippingService: usingMiCorreo ? shippingService : "",
+          agencyCode: usingMiCorreo && shippingService === "sucursal" ? agencyCode : "",
+          agencyName: usingMiCorreo && shippingService === "sucursal" && selectedAgency ? `${selectedAgency.name} (${selectedAgency.address})` : "",
           payment,
           items: lines.map((l) => ({ id: l.id, color: l.color ?? "", size: l.size, qty: l.qty })),
         }),
@@ -135,7 +260,23 @@ export default function CheckoutPage() {
             <div className="grid gap-3 sm:grid-cols-2">
               {(
                 [
-                  ["envio", "Envío a domicilio", hasZones ? "Según tu zona" : shippingFor(subtotal, settings) === 0 ? "Gratis" : formatPrice(settings.shippingCost)],
+                  [
+                    "envio",
+                    correoLive ? "Envío por Correo Argentino" : "Envío a domicilio",
+                    correoLive
+                      ? quoting
+                        ? "Cotizando..."
+                        : selectedMiCorreoOption
+                          ? selectedMiCorreoOption.price === 0
+                            ? "Gratis"
+                            : formatPrice(selectedMiCorreoOption.price)
+                          : "Ingresá tu código postal"
+                      : hasZones
+                        ? "Según tu zona"
+                        : shippingFor(subtotal, settings) === 0
+                          ? "Gratis"
+                          : formatPrice(settings.shippingCost),
+                  ],
                   ["retiro", "Retiro en el local", settings.address ? `Gratis, en ${settings.address}` : "Gratis"],
                 ] as const
               ).map(([value, title, sub]) => (
@@ -165,7 +306,7 @@ export default function CheckoutPage() {
               ))}
             </div>
 
-            {delivery === "envio" && hasZones && (
+            {delivery === "envio" && !usingMiCorreo && hasZones && (
               <div className="mt-6">
                 <p id="zone-label" className="text-sm font-semibold">¿A dónde lo mandamos?</p>
                 <div id="zone" tabIndex={-1} role="radiogroup" aria-labelledby="zone-label" aria-describedby="zone-err" className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -203,9 +344,9 @@ export default function CheckoutPage() {
 
             {delivery === "envio" && (
               <div className="mt-6 grid gap-5 sm:grid-cols-6">
-                <div className="sm:col-span-6">
-                  <Field id="address" label="Calle y número" error={errors.address}>
-                    <input id="address" autoComplete="street-address" value={form.address} onChange={set("address")} className={input} aria-invalid={!!errors.address} aria-describedby="address-err" />
+                <div className="sm:col-span-2">
+                  <Field id="zip" label="Código postal" error={errors.zip}>
+                    <input id="zip" inputMode="numeric" autoComplete="postal-code" maxLength={4} value={form.zip} onChange={set("zip")} className={input} aria-invalid={!!errors.zip} aria-describedby="zip-err" />
                   </Field>
                 </div>
                 <div className="sm:col-span-4">
@@ -213,11 +354,99 @@ export default function CheckoutPage() {
                     <input id="city" autoComplete="address-level2" value={form.city} onChange={set("city")} className={input} aria-invalid={!!errors.city} aria-describedby="city-err" />
                   </Field>
                 </div>
-                <div className="sm:col-span-2">
-                  <Field id="zip" label="Código postal" error={errors.zip}>
-                    <input id="zip" inputMode="numeric" autoComplete="postal-code" maxLength={4} value={form.zip} onChange={set("zip")} className={input} aria-invalid={!!errors.zip} aria-describedby="zip-err" />
-                  </Field>
-                </div>
+
+                {correoLive && quoting && (
+                  <p className="flex items-center gap-2 text-sm text-muted sm:col-span-6">
+                    <CircleNotch size={16} className="animate-spin" /> Cotizando envío con Correo Argentino...
+                  </p>
+                )}
+
+                {correoLive && !quoting && quote?.error && (
+                  <p className="text-sm text-muted sm:col-span-6">{quote.error}</p>
+                )}
+
+                {usingMiCorreo && (
+                  <div className="space-y-3 sm:col-span-6">
+                    <p className="text-sm font-semibold">Opciones de Correo Argentino</p>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {quote.options.map((opt) => (
+                        <label
+                          key={opt.service}
+                          className={`flex cursor-pointer items-center justify-between gap-3 border px-4 py-3 transition-colors ${
+                            shippingService === opt.service ? "border-ink" : "border-line hover:border-muted"
+                          }`}
+                        >
+                          <span className="flex items-center gap-3">
+                            <input
+                              type="radio"
+                              name="shippingService"
+                              value={opt.service}
+                              checked={shippingService === opt.service}
+                              onChange={() => {
+                                setShippingService(opt.service);
+                                setErrors((er) => ({ ...er, shippingService: undefined, agency: undefined }));
+                              }}
+                              className="accent-[var(--accent)]"
+                            />
+                            <span>
+                              <span className="block font-medium">
+                                {opt.service === "domicilio" ? "A domicilio" : "A sucursal"}
+                              </span>
+                              {(opt.deliveryTimeMin || opt.deliveryTimeMax) && (
+                                <span className="block text-xs text-muted">
+                                  Demora estimada: {opt.deliveryTimeMin ?? opt.deliveryTimeMax}
+                                  {opt.deliveryTimeMax && opt.deliveryTimeMax !== opt.deliveryTimeMin ? ` a ${opt.deliveryTimeMax}` : ""} días hábiles
+                                </span>
+                              )}
+                            </span>
+                          </span>
+                          <span className="text-sm font-semibold tabular-nums">
+                            {opt.price === 0 ? "Gratis" : formatPrice(opt.price)}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                    {errors.shippingService && (
+                      <p role="alert" className="text-sm font-medium text-accent">{errors.shippingService}</p>
+                    )}
+
+                    {shippingService === "sucursal" && (
+                      <Field id="agency" label="Sucursal de Correo Argentino" error={errors.agency}>
+                        {loadingAgencies ? (
+                          <p className="flex items-center gap-2 text-sm text-muted">
+                            <CircleNotch size={16} className="animate-spin" /> Buscando sucursales cercanas...
+                          </p>
+                        ) : agencies.length > 0 ? (
+                          <select
+                            id="agency"
+                            value={agencyCode}
+                            onChange={(e) => {
+                              setAgencyCode(e.target.value);
+                              setErrors((er) => ({ ...er, agency: undefined }));
+                            }}
+                            className={input}
+                          >
+                            {agencies.map((a) => (
+                              <option key={a.code} value={a.code}>
+                                {a.name} — {a.address}{a.city ? `, ${a.city}` : ""}{a.zip ? ` (CP ${a.zip})` : ""}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <p className="text-sm text-muted">No encontramos sucursales disponibles para este código postal. Probá envío a domicilio.</p>
+                        )}
+                      </Field>
+                    )}
+                  </div>
+                )}
+
+                {(!usingMiCorreo || shippingService !== "sucursal") && (
+                  <div className="sm:col-span-6">
+                    <Field id="address" label="Calle y número" error={errors.address}>
+                      <input id="address" autoComplete="street-address" value={form.address} onChange={set("address")} className={input} aria-invalid={!!errors.address} aria-describedby="address-err" />
+                    </Field>
+                  </div>
+                )}
               </div>
             )}
           </fieldset>
@@ -331,7 +560,17 @@ export default function CheckoutPage() {
               <div className="flex justify-between">
                 <dt className="text-muted">Envío</dt>
                 <dd className="tabular-nums">
-                  {delivery === "envio" && hasZones && !zone ? "Elegí tu zona" : tbd ? "A coordinar" : shipping === 0 ? "Gratis" : formatPrice(shipping)}
+                  {delivery === "envio" && !usingMiCorreo && hasZones && !zone
+                    ? "Elegí tu zona"
+                    : delivery === "envio" && correoLive && quoting
+                      ? "Cotizando..."
+                      : delivery === "envio" && correoLive && !/^\d{4}$/.test(form.zip) && !usingMiCorreo && !hasZones
+                        ? "Ingresá tu CP"
+                        : tbd
+                          ? "A coordinar"
+                          : shipping === 0
+                            ? "Gratis"
+                            : formatPrice(shipping)}
                 </dd>
               </div>
               <div className="flex justify-between pt-2 text-lg font-semibold">

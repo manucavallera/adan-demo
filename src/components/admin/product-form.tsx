@@ -747,6 +747,65 @@ export function ProductForm({ initial, existingCodes }: { initial: ProductInput 
             </div>
           )}
         </section>
+
+        <details className="border border-line bg-surface p-4 lg:col-span-2">
+          <summary className="cursor-pointer font-semibold">
+            Peso y medidas para envío (opcional)
+          </summary>
+          <p className="mt-1 text-xs text-muted">
+            Si los dejás vacíos, para Correo Argentino se estima automáticamente un paquete base de 1000 g y 30×20×10 cm (1 a 3 prendas).
+          </p>
+          <div className="mt-4 grid gap-4 sm:grid-cols-4">
+            <Field label="Peso (gramos)" htmlFor="weightGrams">
+              <input
+                id="weightGrams"
+                type="number"
+                min={0}
+                max={25000}
+                value={p.weightGrams ?? ""}
+                onChange={(e) => set("weightGrams", e.target.value === "" ? null : Number(e.target.value))}
+                placeholder="Auto"
+                className={input}
+              />
+            </Field>
+            <Field label="Largo (cm)" htmlFor="lengthCm">
+              <input
+                id="lengthCm"
+                type="number"
+                min={0}
+                max={150}
+                value={p.lengthCm ?? ""}
+                onChange={(e) => set("lengthCm", e.target.value === "" ? null : Number(e.target.value))}
+                placeholder="30"
+                className={input}
+              />
+            </Field>
+            <Field label="Ancho (cm)" htmlFor="widthCm">
+              <input
+                id="widthCm"
+                type="number"
+                min={0}
+                max={150}
+                value={p.widthCm ?? ""}
+                onChange={(e) => set("widthCm", e.target.value === "" ? null : Number(e.target.value))}
+                placeholder="20"
+                className={input}
+              />
+            </Field>
+            <Field label="Alto (cm)" htmlFor="heightCm">
+              <input
+                id="heightCm"
+                type="number"
+                min={0}
+                max={150}
+                value={p.heightCm ?? ""}
+                onChange={(e) => set("heightCm", e.target.value === "" ? null : Number(e.target.value))}
+                placeholder="10"
+                className={input}
+              />
+            </Field>
+          </div>
+        </details>
       </div>
 
       <div className="flex flex-wrap items-center gap-3 border-t border-line pt-6 lg:col-span-2">
